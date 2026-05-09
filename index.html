@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Simulateur Citerne 6 Compartiments</title>
+</head>
+<body>
+<style>
+  .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);}
+  .tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:1rem;}
+  .tab{padding:5px 12px;border-radius:var(--border-radius-md);border:0.5px solid var(--color-border-secondary);font-size:12px;cursor:pointer;background:var(--color-background-primary);color:var(--color-text-secondary);}
+  .tab.active{background:#1F4E79;color:#fff;border-color:#1F4E79;}
+  .tank-row{display:flex;gap:6px;margin-bottom:1rem;align-items:flex-end;}
+  .comp-wrap{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;}
+  .comp-label{font-size:11px;font-weight:500;color:var(--color-text-secondary);}
+  .comp-tank{width:100%;border:1.5px solid #2C5F8A;border-radius:4px;overflow:hidden;position:relative;background:var(--color-background-secondary);}
+  .comp-fill{width:100%;background:#378ADD;transition:height 0.3s;}
+  .comp-vol{font-size:10px;color:var(--color-text-secondary);text-align:center;}
+  .ctrl-row{display:flex;align-items:center;gap:10px;margin-bottom:8px;}
+  .ctrl-row label{font-size:12px;color:var(--color-text-secondary);min-width:80px;}
+  .ctrl-row input[type=range]{flex:1;}
+  .ctrl-row span{font-size:12px;font-weight:500;color:var(--color-text-primary);min-width:90px;text-align:right;}
+  .metrics3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0;}
+  .mc{background:var(--color-background-secondary);border-radius:var(--border-radius-md);padding:10px 12px;}
+  .mc p{margin:0;}
+  .mc-lbl{font-size:11px;color:var(--color-text-secondary);}
+  .mc-val{font-size:16px;font-weight:500;}
+  .mc-sub{font-size:11px;}
+  .verdict{padding:10px 14px;border-radius:var(--border-radius-md);font-size:12px;margin-top:10px;line-height:1.7;}
+  .vg{background:#EAF3DE;color:#1E4D2B;}
+  .va{background:#FAEEDA;color:#633806;}
+  .vr{background:#FCEBEB;color:#791F1F;}
+  .comp-err{font-size:10px;text-align:center;font-weight:500;}
+</style>
+
+<h2 class="sr-only">Simulateur de précision capteurs pour citerne 6 compartiments 32 000 L</h2>
+
+<div class="tabs" id="tabBar"></div>
+
+<div class="tank-row" id="tankRow"></div>
+
+<div id="ctrlArea"></div>
+
+<div class="metrics3" id="metrics3"></div>
+
+<div id="verdict" class="verdict"></div>
+
+<script>
+const COMPS = [
+  { id:'C1', vol:6000 }, { id:'C2', vol:5000 }, { id:'C3', vol:3000 },
+  { id:'C4', vol:4000 }, { id:'C5', vol:7000 }, { id:'C6', vol:7000 }
+];
+const H = 1625, W = 2400, FS = H;
+const mmToL = (mm, vol) => Math.round((mm / FS) * vol);
+const lToMm = (l, vol) => (l / vol) * FS;
+const COLORS = ['#185FA5','#0F6E56','#BA7517','#993C1D','#534AB7','#A32D2D'];
+
+let activeComp = 0;
+let levels = COMPS.map(c => Math.round(FS * 0.6));
+let siphonL = 50;
+
+const tabBar  = document.getElementById('tabBar');
+const tankRow = document.getElementById('tankRow');
+const ctrlArea= document.getElementById('ctrlArea');
+const metrics3= document.getElementById('metrics3');
+const verdictEl= document.getElementById('verdict');
+
+function buildUI() {
+  tabBar.innerHTML = '';
+  tankRow.innerHTML = '';
+
+  COMPS.forEach((c, i) => {
+    const btn = document.createElement('button');
+    btn.className = 'tab' + (i === activeComp ? ' active' : '');
+    btn.textContent = c.id + ' — ' + c.vol.toLocaleString() + ' L';
+    btn.onclick = () => { activeComp = i; buildUI(); };
+    tabBar.appendChild(btn);
+
+    const wrap = document.createElement('div');
+    wrap.className = 'comp-wrap';
+    const lbl = document.createElement('div');
+    lbl.className = 'comp-label';
+    lbl.textContent = c.id;
+
+    const tank = document.createElement('div');
+    tank.className = 'comp-tank';
+    const tankH = 80 + Math.round((c.vol / 7000) * 60);
+    tank.style.height = tankH + 'px';
+
+    const fill = document.createElement('div');
+    fill.className = 'comp-fill';
+    fill.id = 'fill-' + i;
+    const pct = Math.round((levels[i] / FS) * 100);
+    fill.style.height = pct + '%';
+    fill.style.background = i === activeComp ? COLORS[i] : COLORS[i] + '88';
+    fill.style.marginTop = (100 - pct) + '%';
+
+    tank.appendChild(fill);
+
+    const volTxt = document.createElement('div');
+    volTxt.className = 'comp-vol';
+    volTxt.id = 'vtxt-' + i;
+    volTxt.textContent = mmToL(levels[i], c.vol).toLocaleString() + ' L';
+
+    const errTxt = document.createElement('div');
+    errTxt.className = 'comp-err';
+    errTxt.id = 'etxt-' + i;
+    const { errHC } = getErrors(levels[i]);
+    errTxt.style.color = COLORS[i];
+    errTxt.textContent = '±' + Math.round(mmToL(errHC, c.vol)) + ' L';
+
+    wrap.appendChild(lbl);
+    wrap.appendChild(tank);
+    wrap.appendChild(volTxt);
+    wrap.appendChild(errTxt);
+    tankRow.appendChild(wrap);
+  });
+
+  buildControls();
+  updateMetrics();
+}
+
+function buildControls() {
+  ctrlArea.innerHTML = '';
+  const c = COMPS[activeComp];
+  const color = COLORS[activeComp];
+
+  const title = document.createElement('div');
+  title.style.cssText = 'font-size:13px;font-weight:500;color:var(--color-text-primary);margin-bottom:8px;padding-bottom:6px;border-bottom:1.5px solid ' + color + ';';
+  title.textContent = c.id + ' — Capacité nominale : ' + c.vol.toLocaleString() + ' L   |   Hauteur utile : ' + FS + ' mm   |   Largeur : ' + W + ' mm';
+  ctrlArea.appendChild(title);
+
+  const r1 = document.createElement('div');
+  r1.className = 'ctrl-row';
+  r1.innerHTML = `<label>Niveau réel</label><input type="range" id="lvlSlider" min="0" max="${FS}" step="1" value="${levels[activeComp]}"><span id="lvlOut">${levels[activeComp]} mm — ${mmToL(levels[activeComp], c.vol).toLocaleString()} L</span>`;
+  ctrlArea.appendChild(r1);
+
+  const r2 = document.createElement('div');
+  r2.className = 'ctrl-row';
+  r2.innerHTML = `<label>Siphonnage</label><input type="range" id="sipSlider" min="0" max="${Math.round(c.vol*0.2)}" step="5" value="${Math.min(siphonL,Math.round(c.vol*0.2))}"><span id="sipOut">${Math.min(siphonL,Math.round(c.vol*0.2))} L — ${lToMm(Math.min(siphonL,Math.round(c.vol*0.2)),c.vol).toFixed(1)} mm</span>`;
+  ctrlArea.appendChild(r2);
+
+  document.getElementById('lvlSlider').addEventListener('input', function() {
+    levels[activeComp] = parseInt(this.value);
+    const lOut = document.getElementById('lvlOut');
+    lOut.textContent = levels[activeComp] + ' mm — ' + mmToL(levels[activeComp], c.vol).toLocaleString() + ' L';
+    refreshTank(activeComp);
+    updateMetrics();
+  });
+
+  document.getElementById('sipSlider').addEventListener('input', function() {
+    siphonL = parseInt(this.value);
+    const s = document.getElementById('sipOut');
+    s.textContent = siphonL + ' L — ' + lToMm(siphonL, c.vol).toFixed(1) + ' mm';
+    updateMetrics();
+  });
+}
+
+function getErrors(h) {
+  const errHC  = 3;
+  const errFL  = h * 0.10;
+  const errCAP = FS * 0.015;
+  return { errHC, errFL, errCAP };
+}
+
+function refreshTank(i) {
+  const fill = document.getElementById('fill-' + i);
+  const vtxt = document.getElementById('vtxt-' + i);
+  const etxt = document.getElementById('etxt-' + i);
+  if (!fill) return;
+  const pct = Math.round((levels[i] / FS) * 100);
+  fill.style.height = pct + '%';
+  fill.style.marginTop = (100 - pct) + '%';
+  vtxt.textContent = mmToL(levels[i], COMPS[i].vol).toLocaleString() + ' L';
+  const { errHC } = getErrors(levels[i]);
+  etxt.textContent = '±' + Math.round(mmToL(errHC, COMPS[i].vol)) + ' L';
+}
+
+function updateMetrics() {
+  const c = COMPS[activeComp];
+  const h = levels[activeComp];
+  const color = COLORS[activeComp];
+  const { errHC, errFL, errCAP } = getErrors(h);
+
+  const hcL  = mmToL(errHC,  c.vol);
+  const flL  = mmToL(errFL,  c.vol);
+  const capL = mmToL(errCAP, c.vol);
+
+  metrics3.innerHTML = `
+    <div class="mc">
+      <p class="mc-lbl">HC-SR04  ±3 mm</p>
+      <p class="mc-val" style="color:#185FA5;">±${Math.round(errHC)} mm</p>
+      <p class="mc-sub" style="color:#185FA5;">±${hcL} L  sur ${c.vol.toLocaleString()} L</p>
+    </div>
+    <div class="mc">
+      <p class="mc-lbl">Flotteur  ±10%</p>
+      <p class="mc-val" style="color:#BA7517;">±${Math.round(errFL)} mm</p>
+      <p class="mc-sub" style="color:#BA7517;">±${flL} L  sur ${c.vol.toLocaleString()} L</p>
+    </div>
+    <div class="mc">
+      <p class="mc-lbl">Capacitif  ±1.5% FS</p>
+      <p class="mc-val" style="color:#0F6E56;">±${Math.round(errCAP)} mm</p>
+      <p class="mc-sub" style="color:#0F6E56;">±${capL} L  sur ${c.vol.toLocaleString()} L</p>
+    </div>
+  `;
+
+  const actualSipL = Math.min(siphonL, Math.round(c.vol * 0.2));
+  const sipMm = lToMm(actualSipL, c.vol);
+  const hcOk  = sipMm > errHC  * 2;
+  const flOk  = sipMm > errFL  * 2;
+  const capOk = sipMm > errCAP * 2;
+
+  const mmPerL = (FS / c.vol).toFixed(3);
+
+  let html = `<strong>${c.id} (${c.vol.toLocaleString()} L) — 1 L ≈ ${mmPerL} mm — Siphonnage : ${actualSipL} L ≈ ${sipMm.toFixed(1)} mm</strong><br>`;
+  html += `HC-SR04 : <strong style="color:${hcOk?'#1E4D2B':'#791F1F'}">${hcOk?'DÉTECTÉ':'NON DÉTECTÉ'}</strong> (seuil fiable ≥ ${Math.round(errHC*2)} mm = ${mmToL(errHC*2,c.vol)} L)&emsp;`;
+  html += `Flotteur : <strong style="color:${flOk?'#1E4D2B':'#791F1F'}">${flOk?'DÉTECTÉ':'NON DÉTECTÉ'}</strong> (seuil ≥ ${Math.round(errFL*2)} mm = ${mmToL(errFL*2,c.vol)} L)&emsp;`;
+  html += `Capacitif : <strong style="color:${capOk?'#1E4D2B':'#791F1F'}">${capOk?'DÉTECTÉ':'NON DÉTECTÉ'}</strong> (seuil ≥ ${Math.round(errCAP*2)} mm = ${mmToL(errCAP*2,c.vol)} L)`;
+
+  verdictEl.className = 'verdict ' + (hcOk ? 'vg' : (!flOk && !capOk ? 'vr' : 'va'));
+  verdictEl.innerHTML = html;
+
+  COMPS.forEach((_, i) => refreshTank(i));
+}
+
+buildUI();
+</script>
+</body>
+</html>
